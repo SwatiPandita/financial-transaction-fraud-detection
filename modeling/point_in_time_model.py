@@ -12,6 +12,9 @@ import numpy as np
 import pandas as pd
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import (
     accuracy_score, average_precision_score, precision_score,
     recall_score, f1_score, roc_auc_score, confusion_matrix,
@@ -104,8 +107,18 @@ X_train, y_train = X.loc[train_mask], y.loc[train_mask]
 X_val, y_val = X.loc[val_mask], y.loc[val_mask]
 X_test, y_test = X.loc[test_mask], y.loc[test_mask]
 
+def best_f1_threshold(y_true, prob):
+    """Threshold that maximises F1 on the validation period (never on the test period)."""
+    grid = np.unique(np.quantile(prob, np.linspace(0.05, 0.99, 95)))
+    scores = [f1_score(y_true, (prob >= t).astype(int), zero_division=0) for t in grid]
+    return float(grid[int(np.argmax(scores))])
+
+
 models = {
     "Majority baseline": DummyClassifier(strategy="most_frequent"),
+    "Logistic regression (point-in-time)": make_pipeline(
+        StandardScaler(), LogisticRegression(class_weight="balanced", max_iter=1000)
+    ),
     "Random Forest (point-in-time)": RandomForestClassifier(
         n_estimators=160,
         max_depth=14,
@@ -118,40 +131,54 @@ models = {
 
 rows = []
 details = {}
+test_scores = {}
 for name, model in models.items():
     model.fit(X_train, y_train)
     val_prob = model.predict_proba(X_val)[:, 1]
     test_prob = model.predict_proba(X_test)[:, 1]
+    if name != "Majority baseline":
+        test_scores[name] = test_prob
 
-    # Use a fixed threshold as a transparent reference point; threshold
-    # selection should later be tied to operational review capacity and costs.
-    threshold = 0.50
-    pred = (test_prob >= threshold).astype(int)
-    row = {
-        "model": name,
-        "train_rows": int(len(X_train)),
-        "validation_rows": int(len(X_val)),
-        "test_rows": int(len(X_test)),
-        "train_last_step": int(train_end),
-        "validation_last_step": int(val_end),
-        "test_first_step": int(data.loc[test_mask, "step"].min()),
-        "test_fraud_rate_pct": float(y_test.mean() * 100),
-        "threshold": threshold,
-        "accuracy": float(accuracy_score(y_test, pred)),
-        "precision": float(precision_score(y_test, pred, zero_division=0)),
-        "recall": float(recall_score(y_test, pred, zero_division=0)),
-        "f1": float(f1_score(y_test, pred, zero_division=0)),
-        "roc_auc": float(roc_auc_score(y_test, test_prob)) if y_test.nunique() > 1 else None,
-        "pr_auc": float(average_precision_score(y_test, test_prob)),
-        "confusion_matrix": confusion_matrix(y_test, pred).tolist()
-    }
-    rows.append(row)
-    details[name] = {
-        "classification_report": classification_report(
-            y_test, pred, output_dict=True, zero_division=0
-        ),
-        "confusion_matrix": row["confusion_matrix"]
-    }
+    # Two threshold rules, both reported: a fixed 0.50 reference, and one tuned on the validation
+    # period only. Choosing a threshold on the test period would flatter the result.
+    rules = [("fixed 0.50", 0.50)]
+    if val_prob.std() > 0:
+        rules.append(("tuned on validation (max F1)", best_f1_threshold(y_val, val_prob)))
+    for rule, threshold in rules:
+        pred = (test_prob >= threshold).astype(int)
+        row = {
+            "model": name,
+            "threshold_rule": rule,
+            "train_rows": int(len(X_train)),
+            "validation_rows": int(len(X_val)),
+            "test_rows": int(len(X_test)),
+            "train_last_step": int(train_end),
+            "validation_last_step": int(val_end),
+            "test_first_step": int(data.loc[test_mask, "step"].min()),
+            "test_fraud_rate_pct": float(y_test.mean() * 100),
+            "threshold": float(threshold),
+            "accuracy": float(accuracy_score(y_test, pred)),
+            "precision": float(precision_score(y_test, pred, zero_division=0)),
+            "recall": float(recall_score(y_test, pred, zero_division=0)),
+            "f1": float(f1_score(y_test, pred, zero_division=0)),
+            "roc_auc": float(roc_auc_score(y_test, test_prob)) if y_test.nunique() > 1 else None,
+            "pr_auc": float(average_precision_score(y_test, test_prob)),
+            "confusion_matrix": confusion_matrix(y_test, pred).tolist()
+        }
+        rows.append(row)
+        details[f"{name} [{rule}]"] = {
+            "classification_report": classification_report(
+                y_test, pred, output_dict=True, zero_division=0
+            ),
+            "confusion_matrix": row["confusion_matrix"]
+        }
+
+# Scores for the alert-budget analysis (modeling/alert_budget.py). Large file: not committed.
+scores = X_test[["step", "amount"]].copy()
+scores["is_fraud"] = y_test.values
+for model_name, prob in test_scores.items():
+    scores[model_name] = prob
+scores.to_csv(OUTPUT_DIR / "test_scores.csv.gz", index=False)
 
 metrics = pd.DataFrame(rows)
 metrics.to_csv(OUTPUT_DIR / "point_in_time_model_comparison.csv", index=False)

@@ -64,7 +64,8 @@ financial-transaction-fraud-detection/
 │   └── Financial_Transaction_Fraud_Analysis_Reviewed.ipynb
 ├── modeling/
 │   ├── README.md
-│   └── point_in_time_model.py
+│   ├── point_in_time_model.py
+│   └── alert_budget.py
 ├── sql/
 │   ├── README.md
 │   ├── 00_setup.sql
@@ -87,9 +88,10 @@ financial-transaction-fraud-detection/
 2. Place the source CSV at `data/synthetic_mobile_money_transaction_dataset.csv`. The dataset is not committed to GitHub.
 3. Install dependencies: `pip install -r requirements.txt`.
 4. Run the original notebook from the repository root.
-5. Run the point-in-time modelling experiment: `python modeling/point_in_time_model.py`.
-6. Generate the Excel workbook: `python excel/build_excel_report.py`.
-7. For SQL analysis, follow [sql/README.md](sql/README.md).
+5. Run the point-in-time modelling experiment: `python modeling/point_in_time_model.py` (compares a majority baseline, logistic regression and a Random Forest, with the decision threshold chosen on a validation period, never on the test period).
+6. Run the alert-budget analysis: `python modeling/alert_budget.py` (how many fraud-labelled transfers an investigation team finds if it can only review the top 0.5% to 20% of later transfers, against random review and a simple largest-amount rule).
+7. Generate the Excel workbook: `python excel/build_excel_report.py`.
+8. For SQL analysis, follow [sql/README.md](sql/README.md).
 
 ## Tools and skills
 Python · Pandas · NumPy · SciPy · Scikit-learn · DuckDB SQL · Excel report automation (openpyxl) · Matplotlib · Seaborn · Jupyter · Power BI
@@ -107,7 +109,7 @@ Excel is represented by a reproducible workbook-generation script. The generated
 - [Dashboard preview](dashboard/financial_transaction_fraud_dashboard_final.png)
 
 ## Future work
-- Run and inspect the point-in-time model metrics.
+- Run the point-in-time model and alert-budget scripts on the full data, inspect the results, and add them to this README (the code is tested on a small simulated file with the same columns; it has not been run on the full dataset in this repository).
 - Compare additional transparent baselines and tune alert thresholds against review capacity and error costs.
 - Validate on independent, representative data before making real-world claims.
 - Add automated data-quality checks and model monitoring if representative data becomes available.

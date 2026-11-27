@@ -1,0 +1,6 @@
+# source data and large generated files are not committed
+data/*.csv
+modeling/outputs/test_scores.csv.gz
+*.duckdb
+__pycache__/
+.ipynb_checkpoints/
